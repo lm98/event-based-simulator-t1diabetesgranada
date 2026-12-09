@@ -36,6 +36,59 @@ otherwise `normal`. The last 4 measurements of each patient have no label.
 The other label columns are `current_class` (class of the measurement itself)
 and `target_point_t` (class of the measurement 4 steps ahead).
 
+### Time-window labels
+
+The horizon of `target_any_within_t` is counted in rows, as in FGCS. NFC scans
+add extra readings and the sensor can leave gaps, so 4 rows are not always
+60 minutes. `preprocess.py` also writes the same label on a window in minutes
+(`src/windows.py`), for claims about time that a verifier has to check:
+
+- `target_any_within_60min`: `hypo` / `hyper` / `normal` on the readings in
+  (t, t + 60 min]; missing when the window ends after the last reading or
+  contains no reading;
+- `future_readings_within_60min`, `coverage_within_60min`: how many readings
+  the window has, and the fraction of its 15-min slots with a reading.
+
+Replay it with `--set 'label_column="target_any_within_60min"' --set 'label_horizon="60min"'`:
+the label becomes observable at t + 60 min. `src/windows.py` also has the
+consensus glycemic metrics (TIR, TBR < 70/54, TAR > 180/250, CV, GMI) and
+counts the values censored at the sensor limits (40 and 500 mg/dL).
+
+### Clinical context
+
+With `clinical_data_folder` (e.g. `T1DiabetesGranada/original`) each DT also
+gets the slow context of its patient (`dt.context`, from
+`src/clinical_context.py`):
+
+- sex, birth year and ICD-9-CM diagnoses, known from the creation of the DT
+  (diagnoses have no date);
+- lab tests, with their unit (Table 5 of the dataset paper) and a `valid` flag
+  (negative values are invalid). Only the reception date is known, so a result
+  is available at `lab_result_time` of that day (`23:59:59` by default): it
+  arrives in `update.lab_tests` at the first `SYNC` after that, and
+  `dt.lab_tests` returns everything received so far. Results available after
+  the last glucose measurement of a patient are not delivered.
+
+The patients can be selected with `min_days_with_measures`,
+`require_lab_tests`, `require_diagnoses` and `require_hba1c`.
+
+### Synthetic cohort
+
+Until access to the dataset is granted, `src/synthetic.py` generates a cohort
+with the same four CSV files and the same irregularities (extra readings at
+NFC scans, readings lost when no scan happens within the 8 h of sensor memory,
+gaps between sensors, censored values, lab tests with only a date, patients
+without lab tests or diagnoses). It also writes `synthetic_ground_truth.csv`
+with the patterns injected in each patient (dawn phenomenon, rate of nights
+with hypoglycemia, scans per day, gaps), to test pattern detectors and
+verifiers against a known answer.
+
+```bash
+poetry run python src/synthetic.py --output-dir T1DiabetesSynthetic --patients 30
+poetry run python src/preprocess.py --dataset-dir T1DiabetesSynthetic
+poetry run python src/main.py --config configs/replay-synthetic.toml
+```
+
 ## Concepts
 
 | Component | File | Role |

@@ -48,14 +48,17 @@ def load_patient_data(
     path: str,
     label_column: str = DEFAULT_LABEL_COLUMN,
     label_horizon_steps: int = 0,
+    label_horizon: pd.Timedelta | None = None,
 ) -> pd.DataFrame:
     """
     Measurements of one patient in temporal order, with columns:
         timestamp, Measurement, <label_column>, label_observed_at
 
-    The label of a row looks label_horizon_steps rows ahead, so it can only be
-    known once those rows have been acquired: label_observed_at is the time of
-    the row label_horizon_steps positions later (NaT if it does not exist).
+    label_observed_at is when the label of a row can be known. A label that
+    looks label_horizon_steps rows ahead is known once those rows have been
+    acquired, at the time of the row label_horizon_steps positions later (NaT
+    if it does not exist). A label on a time window (label_horizon, e.g. 60
+    min) is known at the end of the window, timestamp + label_horizon.
     """
     df = pd.read_csv(
         path,
@@ -68,7 +71,10 @@ def load_patient_data(
         .sort_values('timestamp', kind='stable')
         .reset_index(drop=True)
     )
-    df['label_observed_at'] = (
-        df['timestamp'].shift(-label_horizon_steps) if label_horizon_steps > 0 else df['timestamp']
-    )
+    if label_horizon is not None:
+        df['label_observed_at'] = df['timestamp'] + label_horizon
+    elif label_horizon_steps > 0:
+        df['label_observed_at'] = df['timestamp'].shift(-label_horizon_steps)
+    else:
+        df['label_observed_at'] = df['timestamp']
     return df[['timestamp', 'Measurement', label_column, 'label_observed_at']]

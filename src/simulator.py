@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from clinical_context import ClinicalContext
 from DT import DT, DTUpdate
 from DTAggregate import DTAggregate
 from SimulationConfig import SimulationConfig
@@ -94,8 +95,11 @@ class Simulator:
                  ending_time: pd.Timestamp,
                  config: SimulationConfig,
                  seed: int,
-                 mapping_dtas_dts: dict[str, list[str]]):
+                 mapping_dtas_dts: dict[str, list[str]],
+                 clinical_context: ClinicalContext | None = None):
         self._queue = EventQueue()
+        self._clinical_context = clinical_context
+        self._label_horizon = pd.Timedelta(config.label_horizon) if config.label_horizon else None
         self.seed = seed
         self._config = config
         self.time = starting_time
@@ -172,6 +176,10 @@ class Simulator:
         return self._output_dir
 
     @property
+    def clinical_context(self) -> ClinicalContext | None:
+        return self._clinical_context
+
+    @property
     def dtas(self) -> dict[str, DTAggregate]:
         return dict(self._dtas)
 
@@ -241,6 +249,8 @@ class Simulator:
                 data_path,
                 self._config.label_column,
                 self._config.label_horizon_steps,
+                self._label_horizon,
+                self._clinical_context.for_patient(patient_id) if self._clinical_context is not None else None,
             )
 
         local_dt = self._state.local_dts[patient_id]

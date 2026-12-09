@@ -46,6 +46,7 @@ class ReplayLogMonitor(Monitor):
                 'synced_dts': sum(1 for update in updates if not update.measurements.empty),
                 'new_measurements': sum(len(update.measurements) for update in updates),
                 'new_labels': sum(len(update.labels) for update in updates),
+                'new_lab_tests': sum(len(update.lab_tests) for update in updates),
                 **{f'new_labels_{name}': count for name, count in label_counts.items()},
                 'total_measurements': dta.measurement_count,
             })

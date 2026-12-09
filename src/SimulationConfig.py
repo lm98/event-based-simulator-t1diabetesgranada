@@ -31,6 +31,22 @@ class SimulationConfig:
     # labels of preprocess.py): a label becomes observable only once those rows
     # have been acquired. Use 0 for labels that do not look ahead (current_class).
     label_horizon_steps: int = HORIZON_STEPS
+    # Horizon of a label computed on a time window (pandas Timedelta string,
+    # '60min' for target_any_within_60min): the label becomes observable at the
+    # end of the window. When set, label_horizon_steps is ignored.
+    label_horizon: str | None = None
+
+    ## Clinical context (Patient_info, Biochemical_parameters, Diagnostics)
+    # Folder with the original CSV files, e.g. 'T1DiabetesGranada/original'.
+    # When None the DTs only receive glucose measurements.
+    clinical_data_folder: str | None = None
+    # Time of day at which a lab result is available (only the date is known)
+    lab_result_time: str = '23:59:59'
+    # Patient selection (requires clinical_data_folder)
+    min_days_with_measures: int = 0
+    require_lab_tests: bool = False
+    require_diagnoses: bool = False
+    require_hba1c: bool = False
 
     ## DTAs (hospitals) and partitioning of the patients
     number_of_hospitals: int = 10
@@ -58,6 +74,17 @@ def validate_config(config: SimulationConfig) -> None:
         raise ValueError('number_of_hospitals must be greater than zero')
     if config.label_horizon_steps < 0:
         raise ValueError('label_horizon_steps must be non-negative')
+    if config.label_horizon is not None and pd.Timedelta(config.label_horizon) <= pd.Timedelta(0):
+        raise ValueError('label_horizon must be positive')
+    selection = (
+        config.min_days_with_measures > 0 or config.require_lab_tests
+        or config.require_diagnoses or config.require_hba1c
+    )
+    if selection and config.clinical_data_folder is None:
+        raise ValueError('Selecting patients requires clinical_data_folder')
+    lab_result_time = pd.Timedelta(config.lab_result_time)
+    if not pd.Timedelta(0) <= lab_result_time < pd.Timedelta(days=1):
+        raise ValueError('lab_result_time must be a time of day (HH:MM:SS)')
     try:
         sync_interval = pd.Timedelta(config.sync_interval)
     except ValueError as exc:

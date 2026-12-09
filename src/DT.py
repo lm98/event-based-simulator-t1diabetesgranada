@@ -1,8 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandas as pd
 
+from clinical_context import PatientContext
 from dataset import load_patient_data
+
+_NEVER = pd.Timestamp.max
 
 
 @dataclass(frozen=True)
@@ -14,26 +17,43 @@ class DTUpdate:
     measurements: pd.DataFrame
     # Rows whose label became observable since the previous synchronisation
     labels: pd.DataFrame
+    # Lab test results available since the previous synchronisation (empty
+    # when the simulation has no clinical context)
+    lab_tests: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def is_empty(self) -> bool:
-        return self.measurements.empty and self.labels.empty
+        return self.measurements.empty and self.labels.empty and self.lab_tests.empty
 
 
 class DT:
     """
     Digital Twin of a patient. It replays the patient's measurements over
     time: at each synchronisation (sync) it receives the measurements acquired
-    up to the current simulation time, and the labels that have become
-    observable by then. It never sees data from the future.
+    up to the current simulation time, the labels that have become observable
+    by then and, with a clinical context, the lab test results available by
+    then. It never sees data from the future. The static part of the context
+    (sex, birth year, diagnoses) is known from its creation.
     """
 
-    def __init__(self, dt_id: str, data_path: str, label_column: str, label_horizon_steps: int):
+    def __init__(
+        self,
+        dt_id: str,
+        data_path: str,
+        label_column: str,
+        label_horizon_steps: int,
+        label_horizon: pd.Timedelta | None = None,
+        context: PatientContext | None = None,
+    ):
         self._dt_id = dt_id
         self._label_column = label_column
-        self._label_horizon_steps = label_horizon_steps
-        self._data = load_patient_data(data_path, label_column, label_horizon_steps)
+        self._data = load_patient_data(data_path, label_column, label_horizon_steps, label_horizon)
         self._has_label = self._data[label_column].notna().to_numpy()
+        self._label_observed_at = self._data['label_observed_at'].fillna(_NEVER).to_numpy()
+        self._context = context
+        self._lab_tests = context.lab_tests if context is not None else pd.DataFrame(columns=['available_at'])
+        self._received_lab_tests = 0
+        self._observable_labels = 0
         self._is_active = False
         self._activated_at = None
         self._deactivated_at = None
@@ -82,9 +102,12 @@ class DT:
     def last_sync_time(self) -> pd.Timestamp | None:
         return self._last_sync_time
 
-    def _labeled_rows(self, acquired_rows: int) -> int:
-        # The label of row i is observable once row i + horizon has been acquired
-        return max(0, acquired_rows - self._label_horizon_steps)
+    @property
+    def context(self) -> PatientContext | None:
+        return self._context
+
+    def _labeled_rows(self, current_time: pd.Timestamp) -> int:
+        return int(self._label_observed_at.searchsorted(current_time.to_datetime64(), side='right'))
 
     def _rows_with_label(self, start: int, end: int) -> pd.DataFrame:
         rows = self._data.iloc[start:end]
@@ -104,16 +127,20 @@ class DT:
             )
         acquired_rows = int(self._data['timestamp'].searchsorted(current_time, side='right'))
         new_measurements = self._data.iloc[self._acquired_rows:acquired_rows]
-        new_labels = self._rows_with_label(
-            self._labeled_rows(self._acquired_rows), self._labeled_rows(acquired_rows),
-        )
+        observable_labels = self._labeled_rows(current_time)
+        new_labels = self._rows_with_label(self._observable_labels, observable_labels)
+        received_lab_tests = int(self._lab_tests['available_at'].searchsorted(current_time, side='right'))
+        new_lab_tests = self._lab_tests.iloc[self._received_lab_tests:received_lab_tests]
         self._acquired_rows = acquired_rows
+        self._observable_labels = observable_labels
+        self._received_lab_tests = received_lab_tests
         self._last_sync_time = current_time
         return DTUpdate(
             dt_id=self._dt_id,
             time=current_time,
             measurements=new_measurements,
             labels=new_labels,
+            lab_tests=new_lab_tests,
         )
 
     @property
@@ -124,7 +151,12 @@ class DT:
     @property
     def labeled_measurements(self) -> pd.DataFrame:
         """Measurements received so far whose label is already observable."""
-        return self._rows_with_label(0, self._labeled_rows(self._acquired_rows))
+        return self._rows_with_label(0, self._observable_labels)
+
+    @property
+    def lab_tests(self) -> pd.DataFrame:
+        """Lab test results received so far."""
+        return self._lab_tests.iloc[:self._received_lab_tests]
 
     @property
     def measurement_count(self) -> int:

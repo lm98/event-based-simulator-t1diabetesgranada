@@ -13,6 +13,11 @@ Labels (Eq. 4 of the paper), with a horizon of HORIZON_STEPS rows (4 x 15 min):
 The last HORIZON_STEPS rows of each patient have no label (NaN). The horizon
 is counted in rows, as in the original labeling, regardless of sensor gaps.
 
+The same label is also computed on a window in minutes (TIME_HORIZON, see
+windows.future_window_labels), with the number of readings and the coverage
+of the window: target_any_within_60min, future_readings_within_60min,
+coverage_within_60min.
+
 Usage:
     python src/preprocess.py --dataset-dir T1DiabetesGranada
     python src/preprocess.py --dataset-dir T1DiabetesGranada --patients LIB193263 LIB193669
@@ -23,9 +28,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from windows import future_window_labels
+
 HYPO_THRESHOLD = 70
 HYPER_THRESHOLD = 180
 HORIZON_STEPS = 4
+TIME_HORIZON = pd.Timedelta(minutes=60)
 
 RAW_COLUMNS = ['Patient_ID', 'Measurement_date', 'Measurement_time', 'Measurement']
 RAW_DTYPES = {'Patient_ID': str, 'Measurement_date': str, 'Measurement_time': str}
@@ -40,7 +48,15 @@ def glucose_class(values: pd.Series) -> pd.Series:
     return pd.Series(classes, index=values.index, dtype=object).where(values.notna())
 
 
-def label_patient(df: pd.DataFrame, horizon_steps: int = HORIZON_STEPS) -> pd.DataFrame:
+def time_label_suffix(time_horizon: pd.Timedelta) -> str:
+    return f'within_{int(time_horizon.total_seconds() // 60)}min'
+
+
+def label_patient(
+    df: pd.DataFrame,
+    horizon_steps: int = HORIZON_STEPS,
+    time_horizon: pd.Timedelta | None = TIME_HORIZON,
+) -> pd.DataFrame:
     """Adds the label columns to the rows of one patient (in temporal order)."""
     labeled = df.copy().reset_index(drop=True)
     labeled['timestamp'] = labeled['Measurement_date'] + ' ' + labeled['Measurement_time']
@@ -63,6 +79,15 @@ def label_patient(df: pd.DataFrame, horizon_steps: int = HORIZON_STEPS) -> pd.Da
     labeled['future_hyper_within_t'] = future_hyper.astype(float).where(observable)
     target = np.where(future_hypo, 'hypo', np.where(future_hyper, 'hyper', 'normal'))
     labeled['target_any_within_t'] = pd.Series(target, index=labeled.index, dtype=object).where(observable)
+
+    if time_horizon is not None:
+        timestamps = pd.to_datetime(labeled['timestamp'])
+        order = timestamps.sort_values(kind='stable').index
+        windows = future_window_labels(timestamps.loc[order], values.loc[order], time_horizon).reindex(labeled.index)
+        suffix = time_label_suffix(time_horizon)
+        labeled[f'target_any_{suffix}'] = windows['target_any']
+        labeled[f'future_readings_{suffix}'] = windows['future_readings']
+        labeled[f'coverage_{suffix}'] = windows['coverage']
     return labeled
 
 

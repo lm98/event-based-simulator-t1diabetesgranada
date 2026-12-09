@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from clinical_context import ClinicalContext, load_clinical_context, select_patients
 from dataset import load_patients
 from Monitors import ReplayLogMonitor
 from partitioning import cap_patients_for_hospitals, split_patients, split_patients_label_skew
@@ -35,6 +36,27 @@ def export_hospital_patient_mapping(
     mapping_df.to_csv(output_dir / f'hospital_patient_mapping_seed_{seed}.csv', index=False)
 
 
+def _select(
+    all_patients: list[dict], clinical_context: ClinicalContext, config: SimulationConfig,
+) -> tuple[list[dict], pd.Timestamp, pd.Timestamp]:
+    selected = set(select_patients(
+        clinical_context,
+        min_days_with_measures=config.min_days_with_measures,
+        require_lab_tests=config.require_lab_tests,
+        require_diagnoses=config.require_diagnoses,
+        require_hba1c=config.require_hba1c,
+    ))
+    patients = [patient for patient in all_patients if patient['patient_id'] in selected]
+    if not patients:
+        raise ValueError('No patient satisfies the selection criteria')
+    print(f'Selected {len(patients)} of {len(all_patients)} patients')
+    return (
+        patients,
+        min(patient['min_time'] for patient in patients),
+        max(patient['max_time'] for patient in patients),
+    )
+
+
 def build_simulator(seed: int, exp_folder: str, config: SimulationConfig) -> Simulator:
     """
     Creates the simulator for one seed: assigns the patients to the hospitals
@@ -43,6 +65,10 @@ def build_simulator(seed: int, exp_folder: str, config: SimulationConfig) -> Sim
     """
     seed_everything(seed)
     all_patients, min_time, max_time = load_patients(config.data_folder)
+    clinical_context = None
+    if config.clinical_data_folder is not None:
+        clinical_context = load_clinical_context(config.clinical_data_folder, config.lab_result_time)
+        all_patients, min_time, max_time = _select(all_patients, clinical_context, config)
 
     print(f'Found {len(all_patients)} patients')
     print(f'Min: {min_time}, Max: {max_time}')
@@ -72,6 +98,7 @@ def build_simulator(seed: int, exp_folder: str, config: SimulationConfig) -> Sim
         config,
         seed,
         mapping_dtas_dts,
+        clinical_context,
     )
 
     # Schedule patients activation and deactivation
