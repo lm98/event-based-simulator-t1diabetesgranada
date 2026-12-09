@@ -1,0 +1,15 @@
+# Replay of the synthetic cohort (src/synthetic.py) with the clinical context:
+# one DTA, hourly synchronisation, labels on 60-min windows, patients with lab
+# tests, diagnoses and HbA1c.
+experiment_name = "replay-synthetic"
+data_folder = "T1DiabetesSynthetic/split-labeled"
+clinical_data_folder = "T1DiabetesSynthetic/original"
+seeds = [0]
+number_of_hospitals = 1
+iid = true
+sync_interval = "1h"
+label_column = "target_any_within_60min"
+label_horizon = "60min"
+require_lab_tests = true
+require_diagnoses = true
+require_hba1c = true
