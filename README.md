@@ -129,6 +129,50 @@ column; it includes the patients that are no longer active when
 Synchronisations are aligned to multiples of `sync_interval` (e.g. midnight for
 `1D`), with a last one at the end of the dataset.
 
+## Model Set and extended shadowing
+
+With a `[shadowing]` table in the configuration (see
+`configs/shadowing-synthetic.toml`) every DT becomes a Human Digital Twin with a
+Model Set, a Storage and an extended shadowing function σ(s, e), e ∈ {e_PT, e_AUG}.
+Without it the simulator only replays the data, as in FGCS.
+
+| Component | File | Role |
+| --- | --- | --- |
+| `GlycemicState`, `ClinicalContextModel`, `DerivedKnowledge` | `src/model_set.py` | the three models of M: received readings, slow context, knowledge from the augmentations with provenance and status |
+| `Storage` | `src/model_set.py` | append-only log of events and verdicts (the history H_t) |
+| claims | `src/claims.py` | closed set of typed claims: `MetricClaim`, `EventCountClaim`, `PatternClaim`, `LabConsistencyClaim`, `ForecastClaim`, `Prescription`, `FreeClaim` |
+| detectors | `src/detectors.py` | operational definitions of episodes, nocturnal hypoglycemia and dawn phenomenon |
+| verifiers | `src/verifiers.py` | one deterministic verifier per claim type; they read an `ObservedView` and never the derived knowledge |
+| `ShadowingFunction` | `src/shadowing.py` | immediate and deferred verification, write-back policy, reliability R_t |
+| `ContextFunction`, `Augmentation` | `src/augmentations.py` | κ and the interface of the augmentations, with two test augmentations (`oracle`, `faulty`) |
+| `DecisionPointScheduler`, `ShadowingLogMonitor` | `src/shadowing_monitors.py` | `AUGMENTATION` events (priority 3) and the logs |
+
+At each `SYNC` the DT applies σ to the `DTUpdate` (e_PT): it updates the
+observed state and resolves the pending claims whose window has been observed.
+Every `decision_interval`, each active DT with at least `warmup` of data runs
+the augmentations through the context function and applies their output
+(e_AUG): each claim gets a verdict (`verified`, `pending`, `rejected`,
+`unverifiable`). A claim on a window that has not been observed is pending
+until the DT receives it; a window with less than `min_coverage` of its 15-min
+slots is unverifiable, so sensor gaps are not counted as errors. An insulin
+dose in the text becomes a rejected `Prescription`.
+
+Write-back: with `verification = true` verified and pending claims enter the
+derived knowledge, rejected and unverifiable ones stay in the Storage, and a
+pending claim rejected later leaves the model. With `verification = false`
+every claim enters the model unchecked, while the verifiers still run, so the
+false knowledge in the model is measured the same way in both settings.
+
+```bash
+poetry run python src/main.py --config configs/shadowing-synthetic.toml
+poetry run python src/main.py --config configs/shadowing-synthetic.toml --set 'shadowing={verification=false}'
+```
+
+The run also writes `claims-seed_<s>.csv` (one row per claim: type, category,
+augmentation, verdicts, when it entered and left the model, injected faults),
+`augmentation_outputs-seed_<s>.csv` and `reliability-seed_<s>.csv` (cumulative
+R_t of each augmentation by day).
+
 ## Running a replay
 
 Every run is described by a TOML file with `SimulationConfig` values (see
