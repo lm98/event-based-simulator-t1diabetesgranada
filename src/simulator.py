@@ -20,6 +20,7 @@ from SimulationConfig import SimulationConfig
 PRIORITY_PATIENT_ACTIVE = 0
 PRIORITY_SYNC = 1
 PRIORITY_PATIENT_INACTIVE = 2
+PRIORITY_AUGMENTATION = 3
 
 
 @dataclass(order=True)
@@ -251,6 +252,7 @@ class Simulator:
                 self._config.label_horizon_steps,
                 self._label_horizon,
                 self._clinical_context.for_patient(patient_id) if self._clinical_context is not None else None,
+                self._config.shadowing,
             )
 
         local_dt = self._state.local_dts[patient_id]
@@ -279,6 +281,10 @@ class Simulator:
             dt_id: self._state.local_dts[dt_id].sync(current_time)
             for dt_id in dt_ids
         }
+        for dt_id, update in self._state.last_updates.items():
+            dt = self._state.local_dts[dt_id]
+            if dt.shadowing is not None:
+                dt.shadow(update)
         self._state.last_sync_time = current_time
         self._dts_to_flush.clear()
         if current_time < self._ending_time:

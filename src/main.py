@@ -8,9 +8,11 @@ import pandas as pd
 
 from clinical_context import ClinicalContext, load_clinical_context, select_patients
 from dataset import load_patients
+from augmentations import build_augmentations
 from Monitors import ReplayLogMonitor
 from partitioning import cap_patients_for_hospitals, split_patients, split_patients_label_skew
 from simulator import Event, PRIORITY_PATIENT_ACTIVE, PRIORITY_PATIENT_INACTIVE, Simulator
+from shadowing_monitors import DecisionPointScheduler, ShadowingLogMonitor
 from SimulationConfig import SimulationConfig, experiment_folder_name, load_config, save_config
 
 
@@ -125,6 +127,9 @@ def run_simulation(seed: int, exp_folder: str, config: SimulationConfig) -> Simu
 
     # Monitors
     ReplayLogMonitor(simulator)
+    if config.shadowing is not None:
+        DecisionPointScheduler(simulator, build_augmentations(config.shadowing, seed))
+        ShadowingLogMonitor(simulator)
 
     simulator.start()
     return simulator

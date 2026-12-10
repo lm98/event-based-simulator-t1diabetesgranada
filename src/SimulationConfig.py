@@ -8,6 +8,7 @@ import pandas as pd
 
 from dataset import DEFAULT_LABEL_COLUMN
 from preprocess import HORIZON_STEPS
+from shadowing import ShadowingSettings
 
 
 @dataclass
@@ -58,6 +59,14 @@ class SimulationConfig:
     # of their DTA.
     retain_inactive_patient_data: bool = True
 
+    ## Model Set and extended shadowing ([shadowing] table, see src/shadowing.py)
+    # When None the DTs only replay the data, as in FGCS.
+    shadowing: ShadowingSettings | None = None
+
+    def __post_init__(self):
+        if isinstance(self.shadowing, dict):
+            self.shadowing = ShadowingSettings.from_dict(self.shadowing)
+
 
 def _parse_value(raw: str):
     """Parses a CLI override value with TOML syntax, falling back to a plain string."""
@@ -91,13 +100,17 @@ def validate_config(config: SimulationConfig) -> None:
         raise ValueError(f'Invalid sync_interval {config.sync_interval!r}: {exc}') from None
     if sync_interval <= pd.Timedelta(0):
         raise ValueError('sync_interval must be positive')
+    if config.shadowing is not None:
+        config.shadowing.validate()
 
 
 def load_config(path: str | None = None, overrides: list[str] | None = None) -> SimulationConfig:
     """
     Builds a SimulationConfig from an optional TOML file and optional KEY=VALUE
     overrides (values use TOML syntax, e.g. iid=true, seeds=[0,1,2],
-    sync_interval="6h", hospital_patient_caps={Hospital-0=5}).
+    sync_interval="6h", hospital_patient_caps={Hospital-0=5}). A table value
+    is merged into the table of the file: shadowing={verification=false}
+    changes only that key.
     """
     values = {}
     if path is not None:
@@ -108,7 +121,10 @@ def load_config(path: str | None = None, overrides: list[str] | None = None) -> 
         key, separator, raw_value = override.partition('=')
         if not separator:
             raise ValueError(f'Invalid override {override!r}: expected KEY=VALUE')
-        values[key.strip()] = _parse_value(raw_value.strip())
+        key, value = key.strip(), _parse_value(raw_value.strip())
+        if isinstance(value, dict) and isinstance(values.get(key), dict):
+            value = {**values[key], **value}
+        values[key] = value
 
     known_fields = {f.name for f in fields(SimulationConfig)}
     unknown_fields = set(values) - known_fields
@@ -131,7 +147,10 @@ def experiment_folder_name(config: SimulationConfig) -> str:
 
 
 def config_to_dict(config: SimulationConfig) -> dict:
-    return {f.name: getattr(config, f.name) for f in fields(config)}
+    values = {f.name: getattr(config, f.name) for f in fields(config)}
+    if config.shadowing is not None:
+        values['shadowing'] = config.shadowing.to_dict()
+    return values
 
 
 def git_revision() -> dict:

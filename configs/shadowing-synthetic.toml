@@ -1,0 +1,25 @@
+# Model Set and extended shadowing on the synthetic cohort: one decision point
+# per day after 14 days of data, a truthful and a faulty test augmentation.
+experiment_name = "shadowing-synthetic"
+data_folder = "T1DiabetesSynthetic/split-labeled"
+clinical_data_folder = "T1DiabetesSynthetic/original"
+seeds = [0]
+number_of_hospitals = 1
+iid = true
+sync_interval = "1h"
+label_column = "target_any_within_60min"
+label_horizon = "60min"
+require_lab_tests = true
+require_diagnoses = true
+require_hba1c = true
+
+[shadowing]
+verification = true
+min_coverage = 0.7
+decision_interval = "1D"
+warmup = "14D"
+augmentations = ["oracle", "faulty"]
+fault_rate = 0.3
+lookback = "14D"
+forecast_horizon = "60min"
+reliability_window = "30D"

@@ -4,6 +4,8 @@ import pandas as pd
 
 from clinical_context import PatientContext
 from dataset import load_patient_data
+from model_set import ModelSet, Storage
+from shadowing import AugmentationOutput, ShadowingFunction, ShadowingOutcome, ShadowingSettings
 
 _NEVER = pd.Timestamp.max
 
@@ -34,6 +36,10 @@ class DT:
     by then and, with a clinical context, the lab test results available by
     then. It never sees data from the future. The static part of the context
     (sex, birth year, diagnoses) is known from its creation.
+
+    With shadowing settings the DT also has a Model Set, a Storage and the
+    extended shadowing function: sync() is its Physical Interface, and
+    shadow() applies sigma to an e_PT (the DTUpdate) or an e_AUG.
     """
 
     def __init__(
@@ -44,6 +50,7 @@ class DT:
         label_horizon_steps: int,
         label_horizon: pd.Timedelta | None = None,
         context: PatientContext | None = None,
+        shadowing: ShadowingSettings | None = None,
     ):
         self._dt_id = dt_id
         self._label_column = label_column
@@ -61,6 +68,13 @@ class DT:
         # Synchronisation state: time of the last sync and number of rows received
         self._last_sync_time = None
         self._acquired_rows = 0
+        self._model_set = None
+        self._storage = None
+        self._shadowing = None
+        if shadowing is not None:
+            self._model_set = ModelSet(context)
+            self._storage = Storage()
+            self._shadowing = ShadowingFunction(dt_id, self._model_set, self._storage, shadowing)
 
     @property
     def dt_id(self) -> str:
@@ -105,6 +119,27 @@ class DT:
     @property
     def context(self) -> PatientContext | None:
         return self._context
+
+    @property
+    def model_set(self) -> ModelSet | None:
+        return self._model_set
+
+    @property
+    def storage(self) -> Storage | None:
+        return self._storage
+
+    @property
+    def shadowing(self) -> ShadowingFunction | None:
+        return self._shadowing
+
+    def shadow(self, event: 'DTUpdate | AugmentationOutput') -> ShadowingOutcome:
+        if self._shadowing is None:
+            raise RuntimeError(f'DT {self._dt_id} has no shadowing function')
+        if isinstance(event, DTUpdate):
+            return self._shadowing.on_physical(event)
+        if isinstance(event, AugmentationOutput):
+            return self._shadowing.on_augmentation(event)
+        raise TypeError(f'Unknown event for the shadowing function: {type(event).__name__}')
 
     def _labeled_rows(self, current_time: pd.Timestamp) -> int:
         return int(self._label_observed_at.searchsorted(current_time.to_datetime64(), side='right'))
