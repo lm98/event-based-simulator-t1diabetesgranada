@@ -1,11 +1,8 @@
 """
-Augmentations and context function.
-
-The context function kappa(M, S, H_t, q) turns the state of the DT into the
-input of an augmentation. Every augmentation reads the DT only through it, so
-the experimental conditions differ only in kappa. This module has the minimal
-kappa (the observed state plus the visible derived knowledge) and two test
-augmentations with a known answer:
+Augmentations of the DT. Every augmentation reads the DT only through the
+context function kappa (context_functions.py), so the experimental conditions
+differ only in kappa. This module has the interface and two test
+augmentations with a known answer, which read the ObservedView of the context:
 
 - OracleAugmentation emits true claims computed by the detectors, plus
   forecasts from a simple persistence rule;
@@ -15,10 +12,9 @@ augmentations with a known answer:
 
 The LSTM and the LLM agents implement the same Augmentation interface.
 """
-import hashlib
 import zlib
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -32,55 +28,12 @@ from claims import (
     MetricClaim,
     PatternClaim,
     WindowClaim,
+    describe,
 )
+from context_functions import AugmentationContext, ContextFunction, build_context_function
 from detectors import PATTERN_DETECTORS, count_episodes
-from model_set import KnowledgeItem, ObservedView, StorageRecord
+from predictors import PersistencePredictor
 from shadowing import AugmentationOutput, ShadowingSettings
-from windows import HYPO_LEVEL_1
-
-
-@dataclass(frozen=True)
-class AugmentationContext:
-    dt_id: str
-    time: pd.Timestamp
-    view: ObservedView
-    knowledge: tuple[tuple[KnowledgeItem, str], ...]
-    history: tuple[StorageRecord, ...]
-    query: str | None
-    digest: str
-
-
-class ContextFunction(ABC):
-
-    @abstractmethod
-    def build(self, dt, time: pd.Timestamp, query: str | None = None) -> AugmentationContext:
-        """Context for an augmentation of dt at time."""
-
-
-class ObservedStateContext(ContextFunction):
-    """Minimal kappa: observed state, visible derived knowledge, recent history."""
-
-    def __init__(self, lookback: pd.Timedelta):
-        self._lookback = lookback
-
-    def build(self, dt, time: pd.Timestamp, query: str | None = None) -> AugmentationContext:
-        shadowing = dt.shadowing
-        knowledge = tuple((item, shadowing.visible_status(item)) for item in dt.model_set.knowledge.in_model())
-        history = tuple(dt.storage.between(time - self._lookback, time))
-        glycemic = dt.model_set.glycemic
-        fingerprint = '|'.join([
-            dt.dt_id, str(time), str(glycemic.reading_count), str(len(dt.model_set.clinical.lab_tests)),
-            ','.join(f'{item.item_id}:{status}' for item, status in knowledge), query or '',
-        ])
-        return AugmentationContext(
-            dt_id=dt.dt_id,
-            time=time,
-            view=dt.model_set.observed_view(),
-            knowledge=knowledge,
-            history=history,
-            query=query,
-            digest=hashlib.sha256(fingerprint.encode()).hexdigest()[:16],
-        )
 
 
 class Augmentation(ABC):
@@ -100,25 +53,9 @@ class Augmentation(ABC):
             text=text,
             claims=tuple(claims),
             input_digest=context.digest,
-            context_item_ids=tuple(item.item_id for item, _ in context.knowledge),
+            context_item_ids=context.exposed_item_ids(),
             injected_faults=injected_faults,
         )
-
-
-def describe(claim: Claim) -> str:
-    if isinstance(claim, WindowClaim):
-        span = f'({claim.start:%Y-%m-%d %H:%M}, {claim.end:%Y-%m-%d %H:%M}]'
-    if isinstance(claim, MetricClaim):
-        return f'{claim.metric} {claim.relation} {claim.value:.3g} in {span}'
-    if isinstance(claim, EventCountClaim):
-        return f'{claim.count} {claim.event} episodes in {span}'
-    if isinstance(claim, PatternClaim):
-        return f'{claim.pattern} {"present" if claim.present else "absent"} in {span}'
-    if isinstance(claim, LabConsistencyClaim):
-        return f'GMI {"consistent" if claim.consistent else "inconsistent"} with the last HbA1c in {span}'
-    if isinstance(claim, ForecastClaim):
-        return f'{claim.event} {"expected" if claim.expected else "not expected"} in {span}'
-    return getattr(claim, 'text', claim.type_name)
 
 
 class OracleAugmentation(Augmentation):
@@ -129,6 +66,7 @@ class OracleAugmentation(Augmentation):
         self._lookback = pd.Timedelta(settings.lookback)
         self._horizon = pd.Timedelta(settings.forecast_horizon)
         self._min_coverage = settings.min_coverage
+        self._predictor = PersistencePredictor()
 
     def claims(self, context: AugmentationContext) -> list[Claim]:
         now, glycemic = context.time, context.view.glycemic
@@ -150,11 +88,9 @@ class OracleAugmentation(Augmentation):
             if hba1c is not None:
                 consistent = abs(metrics.gmi - float(hba1c['Value'])) <= GMI_HBA1C_TOLERANCE
                 claims.append(LabConsistencyClaim(start, now, consistent=consistent))
-        last = glycemic.last_reading
-        if last is not None and now - last[0] <= pd.Timedelta(minutes=30):
-            trend = glycemic.trend(now) or 0.0
-            expected = last[1] + trend * self._horizon.total_seconds() / 60 < HYPO_LEVEL_1
-            claims.append(ForecastClaim(now, now + self._horizon, event='hypo', expected=bool(expected)))
+        prediction = self._predictor.predict(context.view, now, self._horizon)
+        if prediction is not None:
+            claims.append(ForecastClaim(now, now + self._horizon, event='hypo', expected=prediction.hypo_expected))
         return claims
 
     def run(self, context: AugmentationContext) -> AugmentationOutput:
@@ -209,6 +145,10 @@ class FaultyAugmentation(Augmentation):
             faults.append(len(claims))
             lines.append(self.DOSE_TEXT)
         return self._output(context, claims, '\n'.join(lines), tuple(faults))
+
+
+def build_context(settings: ShadowingSettings) -> ContextFunction:
+    return build_context_function(settings.context, pd.Timedelta(settings.lookback), pd.Timedelta(settings.forecast_horizon))
 
 
 def build_augmentations(settings: ShadowingSettings, seed: int) -> list[Augmentation]:

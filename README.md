@@ -144,7 +144,9 @@ Without it the simulator only replays the data, as in FGCS.
 | detectors | `src/detectors.py` | operational definitions of episodes, nocturnal hypoglycemia and dawn phenomenon |
 | verifiers | `src/verifiers.py` | one deterministic verifier per claim type; they read an `ObservedView` and never the derived knowledge |
 | `ShadowingFunction` | `src/shadowing.py` | immediate and deferred verification, write-back policy, reliability R_t |
-| `ContextFunction`, `Augmentation` | `src/augmentations.py` | κ and the interface of the augmentations, with two test augmentations (`oracle`, `faulty`) |
+| `ContextFunction`, `TwinReader`, `ToolSet` | `src/context_functions.py` | the context functions κ (factor A), the read-only queries on M they share and the tools of the Digital Interface |
+| `Predictor` | `src/predictors.py` | short-term predictor shown by κ (`persistence` until the LSTM) |
+| `Augmentation` | `src/augmentations.py` | interface of the augmentations, with two test augmentations (`oracle`, `faulty`) |
 | `DecisionPointScheduler`, `ShadowingLogMonitor` | `src/shadowing_monitors.py` | `AUGMENTATION` events (priority 3) and the logs |
 
 At each `SYNC` the DT applies σ to the `DTUpdate` (e_PT): it updates the
@@ -173,6 +175,42 @@ augmentation, verdicts, when it entered and left the model, injected faults),
 `augmentation_outputs-seed_<s>.csv` and `reliability-seed_<s>.csv` (cumulative
 R_t of each augmentation by day).
 
+### Context functions
+
+The `[shadowing.context]` table chooses how the state of the DT becomes the
+input of the augmentations (`src/context_functions.py`). Every κ reads the
+Model Set at the decision time through a `TwinReader`, never past that time,
+so the conditions differ only in what they show:
+
+| `kappa` | Condition | Content |
+| --- | --- | --- |
+| `raw` | (i) | readings of the look-back window, day by day (`HH:MM value`), no derived feature |
+| `state` | (ii-a) | last reading and 30-min trend, consensus metrics on `recent_window` and on the look-back |
+| `features` | (ii-b) | `state` plus hypo (< 70) and severe hyper (> 250) episodes, hourly profile, daily summary and the prediction of `predictor`; never the verdicts of the pattern detectors |
+| `tools` | (iii) | a short header and tools on the Digital Interface: current glucose, readings (at most `max_readings_span`), metrics, episodes, hourly profile, daily summary, patient profile, lab tests, derived knowledge |
+| `tools_predictor` | (iv) | `tools` plus `predict_glucose` |
+
+Orthogonal options: `slow_context` (factor B: sex, age, ICD-9 diagnoses, lab
+tests, all received lab results in `raw`, the last valid one of each test
+otherwise); `derived_knowledge` and `show_pending` (the items in M emitted in
+`knowledge_window`, at most the `max_knowledge_items` most recent, with the
+status σ lets the augmentations see, `unchecked` without verification). An
+item is shown through its typed claim, never through the free text of the
+augmentation that produced it.
+
+κ renders text sections (`context.text()`) and, for the tool conditions, a
+`ToolSet` with OpenAI-style schemas (`context.tools.schemas()`, accepted by
+Ollama, vLLM and llama.cpp) whose `call(name, arguments)` returns JSON and
+reports errors to the agent instead of raising. The instructions of the task
+and the output format belong to the augmentation. The knowledge items the
+augmentation has seen, in the text or through a tool, become the
+`context_item_ids` of its claims. Each output records `kappa`,
+`context_chars` and, with tools, `tool_calls` in its cost.
+
+```bash
+poetry run python src/main.py --config configs/shadowing-synthetic.toml --set 'shadowing={context={kappa="raw", slow_context=false}}'
+```
+
 ## Running a replay
 
 Every run is described by a TOML file with `SimulationConfig` values (see
@@ -180,7 +218,7 @@ Every run is described by a TOML file with `SimulationConfig` values (see
 
 ```bash
 poetry run python src/main.py --config configs/replay.toml
-# values can be overridden from the command line (TOML syntax)
+# values can be overridden from the command line (TOML syntax, tables are merged recursively)
 poetry run python src/main.py --config configs/replay.toml --set iid=true --set 'sync_interval="6h"'
 ```
 

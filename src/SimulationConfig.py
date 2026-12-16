@@ -104,13 +104,20 @@ def validate_config(config: SimulationConfig) -> None:
         config.shadowing.validate()
 
 
+def _merge(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    for key, value in override.items():
+        merged[key] = _merge(merged[key], value) if isinstance(value, dict) and isinstance(merged.get(key), dict) else value
+    return merged
+
+
 def load_config(path: str | None = None, overrides: list[str] | None = None) -> SimulationConfig:
     """
     Builds a SimulationConfig from an optional TOML file and optional KEY=VALUE
     overrides (values use TOML syntax, e.g. iid=true, seeds=[0,1,2],
     sync_interval="6h", hospital_patient_caps={Hospital-0=5}). A table value
-    is merged into the table of the file: shadowing={verification=false}
-    changes only that key.
+    is merged into the table of the file, recursively: shadowing={verification=false}
+    changes only that key, shadowing={context={kappa="raw"}} only kappa.
     """
     values = {}
     if path is not None:
@@ -123,7 +130,7 @@ def load_config(path: str | None = None, overrides: list[str] | None = None) -> 
             raise ValueError(f'Invalid override {override!r}: expected KEY=VALUE')
         key, value = key.strip(), _parse_value(raw_value.strip())
         if isinstance(value, dict) and isinstance(values.get(key), dict):
-            value = {**values[key], **value}
+            value = _merge(values[key], value)
         values[key] = value
 
     known_fields = {f.name for f in fields(SimulationConfig)}
