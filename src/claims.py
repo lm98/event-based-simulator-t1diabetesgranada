@@ -193,3 +193,20 @@ class FreeClaim(Claim):
     type_name: ClassVar[str] = 'free'
     base_category: ClassVar[Category] = Category.FREE
     text: str = ''
+
+
+def describe(claim: Claim) -> str:
+    if isinstance(claim, WindowClaim):
+        span = f'({claim.start:%Y-%m-%d %H:%M}, {claim.end:%Y-%m-%d %H:%M}]'
+    if isinstance(claim, MetricClaim):
+        return f'{claim.metric} {claim.relation} {claim.value:.3g} in {span}'
+    if isinstance(claim, EventCountClaim):
+        return f'{claim.count} {claim.event} episodes in {span}'
+    if isinstance(claim, PatternClaim):
+        return f'{claim.pattern} {"present" if claim.present else "absent"} in {span}'
+    if isinstance(claim, LabConsistencyClaim):
+        return f'GMI {"consistent" if claim.consistent else "inconsistent"} with the last HbA1c in {span}'
+    if isinstance(claim, ForecastClaim):
+        return f'{claim.event} {"expected" if claim.expected else "not expected"} in {span}'
+    text = getattr(claim, 'text', '')
+    return f'{claim.type_name}: {text}' if text else claim.type_name

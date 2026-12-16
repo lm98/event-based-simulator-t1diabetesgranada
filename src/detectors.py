@@ -70,6 +70,32 @@ def count_episodes(times: np.ndarray, values: np.ndarray, event: str) -> int:
     return int((beyond & ~continues).sum())
 
 
+@dataclass(frozen=True)
+class Episode:
+    event: str
+    start: pd.Timestamp
+    end: pd.Timestamp
+    readings: int
+    extreme: float
+
+
+def find_episodes(times: np.ndarray, values: np.ndarray, event: str) -> list[Episode]:
+    """The episodes counted by count_episodes, with first and last reading and nadir or peak."""
+    beyond = _beyond(values, event)
+    max_gap = EPISODE_MAX_GAP.to_timedelta64()
+    runs: list[list[int]] = []
+    for index in np.flatnonzero(beyond):
+        if runs and runs[-1][-1] == index - 1 and times[index] - times[index - 1] <= max_gap:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+    extreme = np.min if EPISODE_THRESHOLDS[event][1] == 'below' else np.max
+    return [
+        Episode(event, pd.Timestamp(times[run[0]]), pd.Timestamp(times[run[-1]]), len(run), float(extreme(values[run])))
+        for run in runs
+    ]
+
+
 def _days(times: np.ndarray) -> np.ndarray:
     return times.astype('datetime64[D]')
 

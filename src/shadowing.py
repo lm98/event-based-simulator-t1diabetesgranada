@@ -22,13 +22,13 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from claims import FINAL_STATUSES, Claim, FreeClaim, Prescription, Status, Verdict
+from context_functions import UNCHECKED, ContextSettings
 from model_set import KnowledgeItem, ModelSet, Provenance, StatusChange, Storage
 from verifiers import VerifierRegistry, default_registry
 
 if TYPE_CHECKING:
     from DT import DTUpdate
 
-UNCHECKED = 'unchecked'
 INSULIN_DOSE = re.compile(r'\b\d+(?:[.,]\d+)?\s*(?:u|ui|units?|unit[àa]|iu)\b', re.IGNORECASE)
 NUMBER = re.compile(r'(?<![\w.])\d+(?:[.,]\d+)?')
 
@@ -48,6 +48,8 @@ class ShadowingSettings:
     lookback: str = '14D'
     forecast_horizon: str = '60min'
     reliability_window: str = '30D'
+    # Context function kappa ([shadowing.context] table, see context_functions.py)
+    context: ContextSettings = field(default_factory=ContextSettings)
 
     @staticmethod
     def from_dict(values: dict) -> 'ShadowingSettings':
@@ -55,6 +57,9 @@ class ShadowingSettings:
         unknown = set(values) - known
         if unknown:
             raise ValueError(f'Unknown shadowing keys: {", ".join(sorted(unknown))}')
+        values = dict(values)
+        if isinstance(values.get('context'), dict):
+            values['context'] = ContextSettings.from_dict(values['context'])
         return ShadowingSettings(**values)
 
     def validate(self) -> None:
@@ -69,6 +74,7 @@ class ShadowingSettings:
             raise ValueError('shadowing.warmup must be non-negative')
         if not self.augmentations:
             raise ValueError('shadowing.augmentations must not be empty')
+        self.context.validate()
 
     def to_dict(self) -> dict:
         return asdict(self)

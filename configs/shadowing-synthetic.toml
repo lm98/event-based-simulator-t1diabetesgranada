@@ -23,3 +23,13 @@ fault_rate = 0.3
 lookback = "14D"
 forecast_horizon = "60min"
 reliability_window = "30D"
+
+# Context function kappa (factor A) and slow context (factor B)
+[shadowing.context]
+kappa = "state"
+slow_context = true
+derived_knowledge = true
+show_pending = true
+recent_window = "24h"
+predictor = "persistence"
+max_readings_span = "3D"

@@ -4,7 +4,7 @@ Monitors that drive and log the extended shadowing:
 - DecisionPointScheduler schedules the AUGMENTATION events (priority 3, after
   the synchronisation of the same instant): at each decision point every
   augmentation runs on every active DT with enough data, through the context
-  function, and its output is applied to the DT as an e_AUG;
+  function of the [shadowing.context] table, and its output is applied to the DT as an e_AUG;
 - ShadowingLogMonitor closes the deferred verification at the end of the
   replay and writes one row per claim, one per augmentation output and the
   reliability R_t of each augmentation over time.
@@ -14,7 +14,8 @@ import time as wallclock
 
 import pandas as pd
 
-from augmentations import Augmentation, ContextFunction, ObservedStateContext
+from augmentations import Augmentation, build_context
+from context_functions import ContextFunction
 from simulator import PRIORITY_AUGMENTATION, Event, Monitor, Simulator
 
 AUGMENTATION = 'AUGMENTATION'
@@ -28,7 +29,7 @@ class DecisionPointScheduler(Monitor):
         if settings is None:
             raise ValueError('DecisionPointScheduler requires shadowing settings')
         self._augmentations = augmentations
-        self._context_function = context_function or ObservedStateContext(pd.Timedelta(settings.lookback))
+        self._context_function = context_function or build_context(settings)
         self._interval = pd.Timedelta(settings.decision_interval)
         self._warmup = pd.Timedelta(settings.warmup)
         simulator.register_handler(AUGMENTATION, self._handle)
@@ -53,8 +54,11 @@ class DecisionPointScheduler(Monitor):
                 started = wallclock.perf_counter()
                 output = augmentation.run(context)
                 latency = wallclock.perf_counter() - started
-                if 'latency_s' not in output.cost:
-                    output.cost['latency_s'] = round(latency, 6)
+                output.cost.setdefault('latency_s', round(latency, 6))
+                output.cost.setdefault('kappa', context.kappa)
+                output.cost.setdefault('context_chars', len(context.text()))
+                if context.tools is not None:
+                    output.cost.setdefault('tool_calls', len(context.tools.calls))
                 dt.shadow(output)
         self._schedule(event.time + self._interval)
 

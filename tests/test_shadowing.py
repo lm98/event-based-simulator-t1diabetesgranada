@@ -190,7 +190,7 @@ class ShadowingReplayTest(unittest.TestCase):
             f'clinical_data_folder="{original}"',
             'number_of_hospitals=1', 'iid=true', 'sync_interval="1h"', 'overwrite=true',
             'label_column="target_any_within_60min"', 'label_horizon="60min"',
-            'shadowing={augmentations=["oracle", "faulty"], fault_rate=0.4, warmup="7D"}',
+            'shadowing={augmentations=["oracle", "faulty"], fault_rate=0.4, warmup="7D", context={kappa="features"}}',
         ])
         exp_folder = experiment_folder_name(cls.config)
         prepare_output_dir(Path(cls.config.data_export_path) / exp_folder, overwrite=True)
@@ -241,6 +241,10 @@ class ShadowingReplayTest(unittest.TestCase):
         self.assertLess(last['faulty'], last['oracle'])
         for claim in self.claims['claim'].head(20):
             json.loads(claim)
+        cost = json.loads(self.log.outputs['cost'].iloc[0])
+        self.assertEqual(cost['kappa'], 'features')
+        self.assertGreater(cost['context_chars'], 1000)
+        self.assertGreater(self.claims['context_items'].max(), 0)
 
     def test_decision_points_follow_the_sync(self):
         for dt in self.simulator.dts.values():
