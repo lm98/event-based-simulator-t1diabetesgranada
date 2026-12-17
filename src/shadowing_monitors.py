@@ -21,6 +21,12 @@ from simulator import PRIORITY_AUGMENTATION, Event, Monitor, Simulator
 AUGMENTATION = 'AUGMENTATION'
 
 
+def first_decision(start: pd.Timestamp, interval: pd.Timedelta, offset: pd.Timedelta) -> pd.Timestamp:
+    """First time at or after start that is offset past a multiple of interval."""
+    first = start.floor(interval) + offset
+    return first if first >= start else first + interval
+
+
 class DecisionPointScheduler(Monitor):
 
     def __init__(self, simulator: Simulator, augmentations: list[Augmentation], context_function: ContextFunction | None = None):
@@ -31,11 +37,12 @@ class DecisionPointScheduler(Monitor):
         self._augmentations = augmentations
         self._context_function = context_function or build_context(settings)
         self._interval = pd.Timedelta(settings.decision_interval)
+        self._offset = pd.Timedelta(settings.decision_offset)
         self._warmup = pd.Timedelta(settings.warmup)
         simulator.register_handler(AUGMENTATION, self._handle)
 
     def on_start(self) -> None:
-        self._schedule(self._simulator.starting_time.ceil(self._interval))
+        self._schedule(first_decision(self._simulator.starting_time, self._interval, self._offset))
 
     def _schedule(self, time: pd.Timestamp) -> None:
         self._simulator.schedule_event(Event(time=time, priority=PRIORITY_AUGMENTATION, event_type=AUGMENTATION))
@@ -121,6 +128,7 @@ class ShadowingLogMonitor(Monitor):
                         'claims': record.data['claims'],
                         'unbacked_numbers': len(record.data['unbacked_numbers']),
                         'cost': _json(record.data['cost']),
+                        'details': _json(record.data.get('details', {})),
                     })
         self.claims = pd.DataFrame(claim_rows)
         self.outputs = pd.DataFrame(output_rows)
