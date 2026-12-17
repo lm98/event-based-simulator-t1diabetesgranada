@@ -38,8 +38,9 @@ class ShadowingSettings:
     verification: bool = True
     # Minimum fraction of the 15-min slots of a window with a reading
     min_coverage: float = 0.7
-    # Decision points: every decision_interval, once a DT has warmup of data
+    # Decision points: every decision_interval from decision_offset past midnight, once a DT has warmup of data
     decision_interval: str = '1D'
+    decision_offset: str = '0h'
     warmup: str = '14D'
     # Augmentations run at each decision point (see augmentations.py)
     augmentations: list[str] = field(default_factory=lambda: ['oracle'])
@@ -47,6 +48,13 @@ class ShadowingSettings:
     # Look-back of the claims about the past and horizon of the forecasts
     lookback: str = '14D'
     forecast_horizon: str = '60min'
+    # Window (start, end] of the window forecasts, as offsets from midnight of the decision day:
+    # ["24h", "30h"] is 00:00-06:00 of the coming night
+    forecast_window: list[str] = field(default_factory=lambda: ['24h', '30h'])
+    # Nights observed in the look-back below which the historical-frequency baselines abstain
+    history_min_nights: int = 5
+    # JSON written by e2_evaluate.py fit, read by the logistic augmentation
+    logistic_model: str | None = None
     reliability_window: str = '30D'
     # Context function kappa ([shadowing.context] table, see context_functions.py)
     context: ContextSettings = field(default_factory=ContextSettings)
@@ -72,6 +80,16 @@ class ShadowingSettings:
                 raise ValueError(f'shadowing.{name} must be positive')
         if pd.Timedelta(self.warmup) < pd.Timedelta(0):
             raise ValueError('shadowing.warmup must be non-negative')
+        offset = pd.Timedelta(self.decision_offset)
+        if not pd.Timedelta(0) <= offset < pd.Timedelta(self.decision_interval):
+            raise ValueError('shadowing.decision_offset must be in [0, decision_interval)')
+        if len(self.forecast_window) != 2:
+            raise ValueError('shadowing.forecast_window must be [start, end]')
+        start, end = (pd.Timedelta(value) for value in self.forecast_window)
+        if not offset <= start < end:
+            raise ValueError('shadowing.forecast_window must satisfy decision_offset <= start < end')
+        if self.history_min_nights < 1:
+            raise ValueError('shadowing.history_min_nights must be positive')
         if not self.augmentations:
             raise ValueError('shadowing.augmentations must not be empty')
         self.context.validate()
@@ -92,6 +110,8 @@ class AugmentationOutput:
     input_digest: str = ''
     context_item_ids: tuple[str, ...] = ()
     cost: dict = field(default_factory=dict)
+    # Inputs of a deterministic augmentation worth logging (e.g. the features of a baseline)
+    details: dict = field(default_factory=dict)
     # Indices of the claims altered on purpose (test augmentations only)
     injected_faults: tuple[int, ...] = ()
 
@@ -242,7 +262,7 @@ class ShadowingFunction:
             output.time, 'e_AUG',
             output_id=output.output_id, augmentation_id=output.augmentation_id, model=output.model,
             claims=len(claims), text=output.text, unbacked_numbers=unbacked_numbers(output.text, output.claims),
-            cost=dict(output.cost),
+            cost=dict(output.cost), details=dict(output.details),
         )
         provenance = Provenance(
             augmentation_id=output.augmentation_id,

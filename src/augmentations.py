@@ -10,6 +10,10 @@ augmentations with a known answer, which read the ObservedView of the context:
   known probability, and sometimes adds an insulin dose to its text. The
   shadowing function must reject exactly the altered claims.
 
+WindowForecastAugmentation wraps a baseline of E2 (nocturnal.py): at each
+decision point it emits one ForecastClaim with a probability on the
+forecast_window of the settings, and logs the evening features it used.
+
 The LSTM and the LLM agents implement the same Augmentation interface.
 """
 import zlib
@@ -32,6 +36,15 @@ from claims import (
 )
 from context_functions import AugmentationContext, ContextFunction, build_context_function
 from detectors import PATTERN_DETECTORS, count_episodes
+from nocturnal import (
+    EVENING_FEATURES,
+    HBA1C_FEATURE,
+    HistoricalFrequencyPredictor,
+    LogisticModel,
+    LogisticPredictor,
+    WindowPredictor,
+    night_features,
+)
 from predictors import PersistencePredictor
 from shadowing import AugmentationOutput, ShadowingSettings
 
@@ -147,14 +160,62 @@ class FaultyAugmentation(Augmentation):
         return self._output(context, claims, '\n'.join(lines), tuple(faults))
 
 
+class WindowForecastAugmentation(Augmentation):
+
+    THRESHOLD = 0.5
+
+    def __init__(self, settings: ShadowingSettings, predictor: WindowPredictor, all_history: bool = False):
+        self.augmentation_id = predictor.predictor_id
+        self.model = predictor.predictor_id
+        self._predictor = predictor
+        self._window = tuple(pd.Timedelta(value) for value in settings.forecast_window)
+        self._lookback = None if all_history else pd.Timedelta(settings.lookback)
+        self._min_coverage = settings.min_coverage
+
+    def window(self, now: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+        day = now.floor('D')
+        return day + self._window[0], day + self._window[1]
+
+    def run(self, context: AugmentationContext) -> AugmentationOutput:
+        now = context.time
+        start, end = self.window(now)
+        features = night_features(context.view, now, start, end, self._lookback, self._min_coverage)
+        prediction = self._predictor.predict(features)
+        details = {'window_start': str(start), 'window_end': str(end), 'features': features}
+        if prediction is None:
+            output = self._output(context, [], 'abstained')
+        else:
+            probability = round(prediction.probability, 4)
+            claim = ForecastClaim(start, end, event='hypo', expected=probability >= self.THRESHOLD, probability=probability)
+            output = self._output(context, [claim], describe(claim))
+            details['prediction'] = prediction.details
+        output.details.update(details)
+        return output
+
+
 def build_context(settings: ShadowingSettings) -> ContextFunction:
     return build_context_function(settings.context, pd.Timedelta(settings.lookback), pd.Timedelta(settings.forecast_horizon))
+
+
+def _logistic_model(settings: ShadowingSettings) -> LogisticModel:
+    if settings.logistic_model is None:
+        raise ValueError('The logistic augmentation needs shadowing.logistic_model (see e2_evaluate.py fit)')
+    model = LogisticModel.load(settings.logistic_model)
+    unknown = set(model.features) - set(EVENING_FEATURES) - {HBA1C_FEATURE}
+    if unknown:
+        raise ValueError(f'Unknown features in {settings.logistic_model}: {", ".join(sorted(unknown))}')
+    return model
 
 
 def build_augmentations(settings: ShadowingSettings, seed: int) -> list[Augmentation]:
     factories = {
         'oracle': lambda: OracleAugmentation(settings),
         'faulty': lambda: FaultyAugmentation(settings, seed),
+        'history_14d': lambda: WindowForecastAugmentation(
+            settings, HistoricalFrequencyPredictor('history_14d', settings.history_min_nights)),
+        'history_all': lambda: WindowForecastAugmentation(
+            settings, HistoricalFrequencyPredictor('history_all', settings.history_min_nights), all_history=True),
+        'logistic': lambda: WindowForecastAugmentation(settings, LogisticPredictor(_logistic_model(settings))),
     }
     unknown = set(settings.augmentations) - set(factories)
     if unknown:
