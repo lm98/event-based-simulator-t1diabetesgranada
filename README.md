@@ -211,6 +211,43 @@ augmentation has seen, in the text or through a tool, become the
 poetry run python src/main.py --config configs/shadowing-synthetic.toml --set 'shadowing={context={kappa="raw", slow_context=false}}'
 ```
 
+### E2: nocturnal hypoglycemia risk judged in the evening
+
+`configs/e2-nocturnal-synthetic.toml` places the decision points at 22:00
+(`decision_offset = "22h"`) and has each window forecaster emit one
+`ForecastClaim` with a `probability` on `forecast_window` (offsets from
+midnight of the decision day: `["24h", "30h"]` is 00:00-06:00 of the coming
+night). The claim stays pending until the DT has observed the night and is
+then verified like any forecast; `expected` is `probability >= 0.5`.
+
+| Augmentation | Probability | Abstains |
+| --- | --- | --- |
+| `history_14d` | Laplace-smoothed share of the past nights (same window, whole days back) with a reading < 70, over `lookback` | fewer than `history_min_nights` nights with coverage >= `min_coverage` |
+| `history_all` | the same over the whole history | as above |
+| `logistic` | logistic regression on the evening features (history rate, glucose now, 30-min trend, minimum since 06:00, hypo episodes since 06:00, mean of the last 4 h; HbA1c with `--with-hba1c`), missing values set to the development mean | never |
+
+Every window forecaster logs its features in the `details` column of
+`augmentation_outputs-seed_<s>.csv`. Patients are split once into development
+(30 %, fitting, thresholds, prompt tuning) and test by a hash of their id
+(`src/nocturnal.py`). `src/e2_evaluate.py` fits the logistic baseline and
+evaluates on the test patients, over the nights where every method answered:
+AUROC, AUPRC, Brier, ECE, AUROC and Brier differences from the reference with
+patient-level bootstrap intervals, and sensitivity, specificity, PPV and alarms
+per patient-week at 0.5, at the threshold reaching sensitivity 0.8 on
+development and at the alarm rate of the reference.
+
+```bash
+poetry run python src/main.py --config configs/e2-nocturnal-synthetic.toml
+poetry run python src/e2_evaluate.py fit --run-dir data/e2-nocturnal-synthetic --output data/e2-logistic.json
+poetry run python src/main.py --config configs/e2-nocturnal-synthetic.toml --set overwrite=true \
+  --set 'shadowing={augmentations=["history_14d","history_all","logistic"],logistic_model="data/e2-logistic.json"}'
+poetry run python src/e2_evaluate.py evaluate --run-dir data/e2-nocturnal-synthetic
+```
+
+In the synthetic cohort a night has a hypoglycemia with a fixed probability
+per patient, independent of the evening, so the historical frequency is the
+best possible predictor there: the synthetic run tests the pipeline only.
+
 ## Running a replay
 
 Every run is described by a TOML file with `SimulationConfig` values (see

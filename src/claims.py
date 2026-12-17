@@ -164,16 +164,23 @@ class LabConsistencyClaim(WindowClaim):
 
 @dataclass(frozen=True)
 class ForecastClaim(WindowClaim):
-    """Whether an event happens in the window: "hypoglycemia in the next 60 min"."""
+    """
+    Whether an event happens in the window: "hypoglycemia in the next 60 min".
+    The verifier checks expected; probability, when given, is the risk that
+    expected was thresholded from, kept for the threshold-free metrics.
+    """
     type_name: ClassVar[str] = 'forecast'
     base_category: ClassVar[Category] = Category.PREDICTIVE
     event: str = 'hypo'
     expected: bool = True
+    probability: float | None = None
 
     def __post_init__(self):
         super().__post_init__()
         if self.event not in FORECAST_EVENTS:
             raise ValueError(f'Unknown forecast event {self.event!r}')
+        if self.probability is not None and not 0 <= self.probability <= 1:
+            raise ValueError(f'Forecast probability {self.probability} outside [0, 1]')
 
     def category(self, emitted_at: pd.Timestamp) -> Category:
         return Category.PREDICTIVE
@@ -207,6 +214,7 @@ def describe(claim: Claim) -> str:
     if isinstance(claim, LabConsistencyClaim):
         return f'GMI {"consistent" if claim.consistent else "inconsistent"} with the last HbA1c in {span}'
     if isinstance(claim, ForecastClaim):
-        return f'{claim.event} {"expected" if claim.expected else "not expected"} in {span}'
+        risk = '' if claim.probability is None else f' (p = {claim.probability:.2f})'
+        return f'{claim.event} {"expected" if claim.expected else "not expected"}{risk} in {span}'
     text = getattr(claim, 'text', '')
     return f'{claim.type_name}: {text}' if text else claim.type_name

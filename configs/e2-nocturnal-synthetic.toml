@@ -1,0 +1,34 @@
+# E2, risk of nocturnal hypoglycemia judged at 22:00 on the synthetic cohort
+# (pipeline test only: synthetic nights do not depend on the evening).
+# One ForecastClaim per DT and evening on (00:00, 06:00] of the coming night.
+# Run 1 logs the evening features; e2_evaluate.py fit writes the logistic
+# model from the development patients; run 2 adds the logistic baseline:
+#   --set 'shadowing={augmentations=["history_14d","history_all","logistic"],logistic_model="results/e2-logistic.json"}'
+experiment_name = "e2-nocturnal-synthetic"
+data_folder = "T1DiabetesSynthetic/split-labeled"
+clinical_data_folder = "T1DiabetesSynthetic/original"
+seeds = [0]
+number_of_hospitals = 1
+iid = true
+sync_interval = "1h"
+label_column = "target_any_within_60min"
+label_horizon = "60min"
+require_lab_tests = true
+require_diagnoses = true
+require_hba1c = true
+
+[shadowing]
+verification = true
+min_coverage = 0.7
+decision_interval = "1D"
+decision_offset = "22h"
+warmup = "14D"
+augmentations = ["history_14d", "history_all"]
+lookback = "14D"
+forecast_window = ["24h", "30h"]
+history_min_nights = 5
+
+[shadowing.context]
+kappa = "features"
+slow_context = true
+derived_knowledge = true
