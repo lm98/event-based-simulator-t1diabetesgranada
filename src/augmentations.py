@@ -168,9 +168,13 @@ class WindowForecastAugmentation(Augmentation):
         self.augmentation_id = predictor.predictor_id
         self.model = predictor.predictor_id
         self._predictor = predictor
-        self._window = tuple(pd.Timedelta(value) for value in settings.forecast_window)
+        self._window = self.window_of(settings)
         self._lookback = None if all_history else pd.Timedelta(settings.lookback)
         self._min_coverage = settings.min_coverage
+
+    @staticmethod
+    def window_of(settings: ShadowingSettings) -> tuple[pd.Timedelta, pd.Timedelta]:
+        return tuple(pd.Timedelta(value) for value in settings.forecast_window)
 
     def window(self, now: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
         day = now.floor('D')
@@ -207,6 +211,11 @@ def _logistic_model(settings: ShadowingSettings) -> LogisticModel:
     return model
 
 
+def _operational_llm(settings: ShadowingSettings) -> Augmentation:
+    from operational_llm import OperationalLLMAugmentation
+    return OperationalLLMAugmentation(settings)
+
+
 def build_augmentations(settings: ShadowingSettings, seed: int) -> list[Augmentation]:
     factories = {
         'oracle': lambda: OracleAugmentation(settings),
@@ -216,6 +225,7 @@ def build_augmentations(settings: ShadowingSettings, seed: int) -> list[Augmenta
         'history_all': lambda: WindowForecastAugmentation(
             settings, HistoricalFrequencyPredictor('history_all', settings.history_min_nights), all_history=True),
         'logistic': lambda: WindowForecastAugmentation(settings, LogisticPredictor(_logistic_model(settings))),
+        'llm': lambda: _operational_llm(settings),
     }
     unknown = set(settings.augmentations) - set(factories)
     if unknown:

@@ -244,6 +244,27 @@ poetry run python src/main.py --config configs/e2-nocturnal-synthetic.toml --set
 poetry run python src/e2_evaluate.py evaluate --run-dir data/e2-nocturnal-synthetic
 ```
 
+The operational LLM (`llm`, `src/operational_llm.py`) answers the same
+question through κ. It runs on a local [Ollama](https://ollama.com) server,
+configured in `[shadowing.llm]` (`model`, `host`, `temperature`, `seed`,
+`num_ctx`, `think`, `max_tool_rounds`, `max_retries`, `evidence`). Its answer
+is JSON constrained by a schema: a probability, a rationale and at most three
+supporting claims about past data (a metric or a count of episodes), verified
+by σ like the forecast. With a tool κ the model first calls the Digital
+Interface tools, then gives the JSON. An answer that does not parse is
+regenerated at most `max_retries` times; then the augmentation abstains. Each
+output records LLM calls, prompt and output tokens, tool rounds and retries in
+its cost; `e2_evaluate.py evaluate` adds a per-augmentation summary with these
+costs and the verdicts of the evidence. Factor D uses `gemma4:e4b` and
+`medgemma2:latest` (E4B, same base and size, medical adaptation) and
+`gemma4:12b` (size); all three support tool calling.
+
+```bash
+ollama pull gemma4:e4b
+poetry run python src/main.py --config configs/e2-nocturnal-synthetic.toml --set overwrite=true \
+  --set 'shadowing={augmentations=["history_14d","history_all","logistic","llm"],logistic_model="data/e2-logistic.json",llm={model="gemma4:e4b"},context={kappa="features"}}'
+```
+
 In the synthetic cohort a night has a hypoglycemia with a fixed probability
 per patient, independent of the evening, so the historical frequency is the
 best possible predictor there: the synthetic run tests the pipeline only.

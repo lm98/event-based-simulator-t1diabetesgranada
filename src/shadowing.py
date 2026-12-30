@@ -23,6 +23,7 @@ import pandas as pd
 
 from claims import FINAL_STATUSES, Claim, FreeClaim, Prescription, Status, Verdict
 from context_functions import UNCHECKED, ContextSettings
+from llm import LLMSettings
 from model_set import KnowledgeItem, ModelSet, Provenance, StatusChange, Storage
 from verifiers import VerifierRegistry, default_registry
 
@@ -58,6 +59,8 @@ class ShadowingSettings:
     reliability_window: str = '30D'
     # Context function kappa ([shadowing.context] table, see context_functions.py)
     context: ContextSettings = field(default_factory=ContextSettings)
+    # Operational LLM ([shadowing.llm] table, see llm.py and operational_llm.py)
+    llm: LLMSettings = field(default_factory=LLMSettings)
 
     @staticmethod
     def from_dict(values: dict) -> 'ShadowingSettings':
@@ -68,6 +71,8 @@ class ShadowingSettings:
         values = dict(values)
         if isinstance(values.get('context'), dict):
             values['context'] = ContextSettings.from_dict(values['context'])
+        if isinstance(values.get('llm'), dict):
+            values['llm'] = LLMSettings.from_dict(values['llm'])
         return ShadowingSettings(**values)
 
     def validate(self) -> None:
@@ -93,6 +98,7 @@ class ShadowingSettings:
         if not self.augmentations:
             raise ValueError('shadowing.augmentations must not be empty')
         self.context.validate()
+        self.llm.validate()
 
     def to_dict(self) -> dict:
         return asdict(self)
