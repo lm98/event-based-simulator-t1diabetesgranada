@@ -15,7 +15,7 @@ from tests import _path  # noqa: F401
 
 from augmentations import WindowForecastAugmentation, build_augmentations
 from claims import ForecastClaim, Status, describe
-from e2_evaluate import auroc, average_precision, ece, evaluate, night_table, threshold_for_alarm_rate, threshold_for_sensitivity, _claims, _outputs
+from e2_evaluate import augmentation_summary, auroc, average_precision, ece, evaluate, night_table, threshold_for_alarm_rate, threshold_for_sensitivity, _claims, _outputs
 from main import build_simulator, prepare_output_dir
 from model_set import ModelSet, Storage
 from nocturnal import (
@@ -229,3 +229,6 @@ class NocturnalReplayTest(unittest.TestCase):
         self.assertEqual(len(thresholds), 6)
         self.assertGreater(summary['test_nights'], 0)
         self.assertTrue(metrics['auroc'].between(0, 1).all())
+        augmentations = augmentation_summary(self.run_dir, 0).set_index('augmentation_id')
+        self.assertLessEqual(augmentations.loc['history_all', 'abstained'], augmentations.loc['history_14d', 'abstained'])
+        self.assertIn('mean_latency_s', augmentations.columns)

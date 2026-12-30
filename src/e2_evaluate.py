@@ -7,7 +7,8 @@ the logs of a replay:
   as JSON for shadowing.logistic_model;
 - evaluate: one row per DT and night with the outcome observed by the DT and
   the probability of every window forecaster, then the metrics on the test
-  patients, over the nights where every method answered.
+  patients, over the nights where every method answered, plus one row per
+  augmentation with abstentions, cost and the verdicts of its evidence claims.
 
 The outcome of a night is the evidence of its verified or rejected forecasts;
 nights the shadowing could not verify (low coverage) are left out and counted.
@@ -198,6 +199,24 @@ def evaluate(table: pd.DataFrame, methods: list[str], reference: str, split_seed
     return pd.DataFrame(rows), pd.DataFrame(threshold_rows), summary
 
 
+def augmentation_summary(run_dir: Path, seed: int) -> pd.DataFrame:
+    """Per augmentation: abstentions, cost, unbacked numbers in the text, verdicts of the evidence claims."""
+    outputs = _outputs(run_dir, seed)
+    costs = pd.DataFrame(outputs['cost'].map(json.loads).tolist(), index=outputs.index)
+    frame = pd.concat([outputs[['augmentation_id', 'claims', 'unbacked_numbers']], costs], axis=1)
+    frame['abstained'] = frame['claims'] == 0
+    numeric = [column for column in ('latency_s', 'context_chars', 'llm_calls', 'prompt_tokens', 'output_tokens',
+                                     'tool_rounds', 'tool_calls', 'retries', 'unbacked_numbers') if column in frame]
+    summary = frame.groupby('augmentation_id').agg(outputs=('claims', 'size'), abstained=('abstained', 'sum'),
+                                                   **{f'mean_{column}': (column, 'mean') for column in numeric})
+    claims = pd.read_csv(run_dir / f'claims-seed_{seed}.csv')
+    evidence = claims[claims['claim_type'].isin(['metric', 'event_count'])]
+    if not evidence.empty:
+        verdicts = evidence.groupby(['augmentation_id', 'status']).size().unstack(fill_value=0).add_prefix('evidence_')
+        summary = summary.join(verdicts, how='left').fillna({column: 0 for column in verdicts.columns})
+    return summary.reset_index()
+
+
 ## Commands
 
 def fit(args: argparse.Namespace) -> None:
@@ -234,10 +253,13 @@ def run_evaluation(args: argparse.Namespace) -> None:
     table.to_csv(run_dir / f'e2_nights-seed_{args.seed}.csv', index=False)
     metrics.to_csv(run_dir / f'e2_metrics-seed_{args.seed}.csv', index=False)
     thresholds.to_csv(run_dir / f'e2_thresholds-seed_{args.seed}.csv', index=False)
+    augmentations = augmentation_summary(run_dir, args.seed)
+    augmentations.to_csv(run_dir / f'e2_augmentations-seed_{args.seed}.csv', index=False)
     (run_dir / f'e2_summary-seed_{args.seed}.json').write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
     print(metrics.round(3).to_string(index=False))
     print(thresholds.round(3).to_string(index=False))
+    print(augmentations.round(3).to_string(index=False))
 
 
 def main() -> None:
